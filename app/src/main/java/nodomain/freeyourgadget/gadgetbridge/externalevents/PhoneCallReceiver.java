@@ -27,6 +27,7 @@ import android.content.Intent;
 import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.telephony.TelephonyManager;
 
 import org.slf4j.Logger;
@@ -42,6 +43,10 @@ public class PhoneCallReceiver extends BroadcastReceiver {
 
     private static int mLastState = TelephonyManager.CALL_STATE_IDLE;
     private static String mSavedNumber;
+    /** Last time a RINGING state was forwarded, to detect a new call after a missed IDLE. */
+    private static long mLastRingingTime;
+    /** A RINGING newer than this is treated as a duplicate broadcast, not a new call. */
+    private static final long NEW_CALL_MIN_INTERVAL_MS = 3000;
     private boolean mRestoreMutedCall = false;
     private int mLastRingerMode;
 
@@ -70,18 +75,49 @@ public class PhoneCallReceiver extends BroadcastReceiver {
             }
             mRestoreMutedCall = true;
         } else {
-            if (intent.hasExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)) {
-                String number = intent.getExtras().getString(TelephonyManager.EXTRA_INCOMING_NUMBER);
-                int state = tm.getCallState();
-                onCallStateChanged(context, state, number);
+            // UPSTREAM ATTENTION: Android may omit EXTRA_INCOMING_NUMBER in
+            // PHONE_STATE broadcasts delivered to apps that are not the default
+            // dialer (verified on Android 14 / Motorola: only EXTRA_STATE is
+            // present). The old code ignored those broadcasts entirely, so no
+            // call was ever forwarded to connected watches even though all
+            // phone permissions were granted. Fall back to the broadcast state
+            // so at least the call alert reaches the watch; the caller number
+            // may be missing in that case. A proper upstream solution should
+            // also resolve the number via TelephonyManager/Contacts or a
+            // TelephonyCallback.
+            String number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER);
+
+            int state;
+            final String extraState = intent.getStringExtra(TelephonyManager.EXTRA_STATE);
+            if (TelephonyManager.EXTRA_STATE_RINGING.equals(extraState)) {
+                state = TelephonyManager.CALL_STATE_RINGING;
+            } else if (TelephonyManager.EXTRA_STATE_OFFHOOK.equals(extraState)) {
+                state = TelephonyManager.CALL_STATE_OFFHOOK;
+            } else if (TelephonyManager.EXTRA_STATE_IDLE.equals(extraState)) {
+                state = TelephonyManager.CALL_STATE_IDLE;
+            } else if (tm != null) {
+                state = tm.getCallState();
+            } else {
+                return;
             }
+            onCallStateChanged(context, state, number);
         }
     }
 
     public void onCallStateChanged(Context context, int state, String number) {
         if (mLastState == state) {
-            LOG.debug("Call state changed to same state {}, ignoring", state);
-            return;
+            // Android may not deliver the IDLE broadcast to apps that are not
+            // the default dialer. In that case a later call still arrives as
+            // RINGING while mLastState is stuck at RINGING: treat it as a new
+            // call when enough time has passed, otherwise ignore duplicates.
+            if (state != TelephonyManager.CALL_STATE_RINGING
+                    || SystemClock.elapsedRealtime() - mLastRingingTime < NEW_CALL_MIN_INTERVAL_MS) {
+                LOG.debug("Call state changed to same state {}, ignoring", state);
+                return;
+            }
+        }
+        if (state == TelephonyManager.CALL_STATE_RINGING) {
+            mLastRingingTime = SystemClock.elapsedRealtime();
         }
 
         LOG.info("Call state changed to {}", state);
