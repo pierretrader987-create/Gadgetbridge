@@ -47,7 +47,13 @@ public class ID115Coordinator extends AbstractBLEDeviceCoordinator {
 
     @Override
     public boolean supports(GBDeviceCandidate candidate) {
-        return candidate.supportsService(ID115Constants.UUID_SERVICE_ID115);
+        if (!candidate.supportsService(ID115Constants.UUID_SERVICE_ID115)) {
+            return false;
+        }
+        // realme watches expose the same vendor service, but speak the TouchGUI
+        // protocol and have their own coordinator.
+        final String name = candidate.getName();
+        return name == null || !name.toLowerCase(java.util.Locale.ROOT).startsWith("realme watch");
     }
 
     @Override

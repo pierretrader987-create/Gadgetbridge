@@ -112,7 +112,7 @@ public class GBDaoGenerator {
             outputDir.mkdirs();
         }
 
-        final Schema schema = new Schema(162, MAIN_PACKAGE + ".entities");
+        final Schema schema = new Schema(163, MAIN_PACKAGE + ".entities");
 
         final List<Entity> sampleProvidersToGenerate = new LinkedList<>();
         final List<Entity> batterySampleProvidersToGenerate = new LinkedList<>();
@@ -175,6 +175,7 @@ public class GBDaoGenerator {
         addXWatchActivitySample(schema, user, device);
         addZeTimeActivitySample(schema, user, device);
         addID115ActivitySample(schema, user, device);
+        addRealmeActivitySample(schema, user, device);
         addJYouActivitySample(schema, user, device);
         addWatchXPlusHealthActivitySample(schema, user, device);
         addWatchXPlusHealthActivityKindOverlay(schema, user, device);
@@ -2228,6 +2229,20 @@ public class GBDaoGenerator {
         batteryTemperature.addIntProperty("batteryIndex").notNull().primaryKey().codeBeforeGetterAndSetter(OVERRIDE);
         batteryTemperature.addFloatProperty(SAMPLE_TEMPERATURE).notNull();
         return batteryTemperature;
+    }
+
+    private static Entity addRealmeActivitySample(Schema schema, Entity user, Entity device) {
+        Entity activitySample = addEntity(schema, "RealmeActivitySample");
+        activitySample.implementsSerializable();
+        addCommonActivitySampleProperties("AbstractActivitySample", activitySample, user, device);
+        activitySample.addIntProperty(SAMPLE_RAW_KIND).notNull().codeBeforeGetterAndSetter(OVERRIDE);
+        activitySample.addIntProperty(SAMPLE_STEPS).notNull().codeBeforeGetterAndSetter(OVERRIDE);
+        addHeartRateProperties(activitySample);
+        activitySample.addIntProperty("caloriesBurnt");
+        activitySample.addIntProperty("distanceMeters");
+        activitySample.addIntProperty("activeTimeMinutes");
+        activitySample.addIntProperty(SAMPLE_SPO2);
+        return activitySample;
     }
 
     private static Entity addFitProActivitySample(Schema schema, Entity user, Entity device) {
