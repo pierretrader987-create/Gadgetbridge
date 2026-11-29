@@ -115,6 +115,8 @@ class OnePlusWatchSupport : AbstractBTBRDeviceSupport(LOG, BUFFER_SIZE) {
                 OnePlusWorkout.CMD_RECORD_LIST -> onWorkoutList(msg.body)
                 OnePlusWorkout.CMD_DATA_CHANGED -> {
                     LOG.info("Watch reports new workout data: {}", hex(msg.body))
+                    // a workout also changes steps, heart rate and calories: pull those with it
+                    requestHistory()
                     requestWorkouts()
                 }
             }
@@ -590,7 +592,13 @@ class OnePlusWatchSupport : AbstractBTBRDeviceSupport(LOG, BUFFER_SIZE) {
             OnePlusMusic.CMD_CONTROL, OnePlusMusic.CMD_VOLUME_STEP -> {
                 val event = OnePlusMusic.controlEvent(msg.command, msg.body)
                 LOG.info("Music control 8.{} from watch: {}", msg.command, event ?: "unknown " + hex(msg.body))
-                if (event != null) evaluateGBDeviceEvent(GBDeviceEventMusicControl(event))
+                when {
+                    event == null -> {}
+                    mediaApps.active && event != GBDeviceEventMusicControl.Event.VOLUMEUP &&
+                        event != GBDeviceEventMusicControl.Event.VOLUMEDOWN ->
+                        if (!mediaApps.control(event)) LOG.info("Music control dropped: none of the chosen media apps has a session")
+                    else -> evaluateGBDeviceEvent(GBDeviceEventMusicControl(event))
+                }
             }
             OnePlusMusic.CMD_VOLUME_SET -> setMusicVolume(msg.body)
             OnePlusMusic.CMD_REQUEST_INFO -> {
@@ -610,12 +618,27 @@ class OnePlusWatchSupport : AbstractBTBRDeviceSupport(LOG, BUFFER_SIZE) {
     /** The last now-playing info sent, so repeated updates with nothing new are not sent again. */
     private var lastMusicInfo: ByteArray? = null
 
+    /** Device setting "Media apps": when apps are chosen, music info comes from their session, not Gadgetbridge. */
+    private val mediaApps by lazy {
+        OnePlusMediaApps(context, handler) { spec, playing ->
+            musicSpec = spec
+            musicPlaying = playing
+            sendMusicInfo()
+        }
+    }
+
+    private fun applyMediaApps() {
+        mediaApps.setAllowed(getDevicePrefs().getStringSet(OnePlusWatchCoordinator.PREF_MEDIA_APPS, emptySet()))
+    }
+
     override fun onSetMusicInfo(musicSpec: MusicSpec) {
+        if (mediaApps.active) return
         this.musicSpec = musicSpec
         sendMusicInfo()
     }
 
     override fun onSetMusicState(stateSpec: MusicStateSpec) {
+        if (mediaApps.active) return
         musicPlaying = stateSpec.state.toInt() == MusicStateSpec.STATE_PLAYING
         sendMusicInfo()
     }
@@ -749,6 +772,7 @@ class OnePlusWatchSupport : AbstractBTBRDeviceSupport(LOG, BUFFER_SIZE) {
         requestHistory()
         requestWorkouts()
         applyHeartRateMonitoring()
+        handler.post { applyMediaApps() } // media sessions are followed on the main thread
     }
 
     // ---------------------------------------------------------------- time sync
@@ -1152,6 +1176,7 @@ class OnePlusWatchSupport : AbstractBTBRDeviceSupport(LOG, BUFFER_SIZE) {
         super.onSendConfiguration(config)
         when (config) {
             OnePlusWatchCoordinator.PREF_HR_MONITORING -> applyHeartRateMonitoring()
+            OnePlusWatchCoordinator.PREF_MEDIA_APPS -> handler.post { applyMediaApps() }
             OnePlusWatchCoordinator.PREF_WF_INSTALL -> handler.post { installFromSettings() }
             OnePlusWatchCoordinator.ACTION_PHOTO_CLEAR -> handler.post { clearPhotos() }
         }
@@ -1193,6 +1218,7 @@ class OnePlusWatchSupport : AbstractBTBRDeviceSupport(LOG, BUFFER_SIZE) {
             GB.updateInstallNotification(context.getString(R.string.oneplus_wf_timeout), false, 0, context)
         }
         handler.removeCallbacksAndMessages(null)
+        mediaApps.stop()
         dataChannel?.close()
         dataChannel = null
         super.dispose()

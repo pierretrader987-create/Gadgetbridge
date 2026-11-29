@@ -44,6 +44,9 @@ Health data (stored in Gadgetbridge's database)
 - All four are fetched the same way: the first sync asks for 14 days (heart rate: 24 hours); later syncs start one day
   before the last one (heart rate: 15 minutes before it, as the watch hands its data over 4-5 minutes late). The sync
   point moves only when storing worked.
+- Synced on connect, on a manual sync (pull to refresh), on phone unlock when Gadgetbridge's "Auto fetch activity
+  data" is on, and when the watch announces new sport data (`4.39`). The watch does not announce new health data, and
+  there is no timer-based polling apart from the heart-rate monitoring mode.
 
 Workouts
 - Imported on connect, on a manual sync and when the watch announces new sport data (`4.39`), from the end of the last
@@ -62,7 +65,9 @@ Weather and altitude
 
 Media and navigation
 - **Music**: now-playing info (`8.3`, `8.9`, `8.6`) and play/pause, previous, next and volume from the watch
-  (`8.1`, `8.5`, `8.17`). Not yet verified on the watch.
+  (`8.1`, `8.5`, `8.17`). Not yet verified on the watch. The device setting "Media apps" limits both to chosen apps:
+  the driver then follows those apps' media sessions itself and sends the watch's buttons straight to them; with none
+  chosen, Gadgetbridge's usual choice (the app that played last) applies.
 - **Turn-by-turn navigation** from Gadgetbridge's navigation sources (Google Maps, OsmAnd, CoMaps): a
   `2.112` card with distance, instruction and one of the watch's built-in arrows. Ends 30 s after the Maps
   notification disappears. Current Google Maps on Android 16 posts a "live update" notification that Gadgetbridge
@@ -77,7 +82,6 @@ Watch faces
 
 ## Known limitations
 - Answer, mute and place call from the watch are not handled.
-- Find my watch is not implemented: the known message (`1.40`) is ignored by the watch.
 - At most 60 packets are requested per data type (SpO2, sleep, activity) and sync.
 - If one workout record keeps failing while the watch reports more pages, the workout list is requested again from the
   same point.

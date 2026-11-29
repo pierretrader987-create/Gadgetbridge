@@ -34,6 +34,7 @@ import nodomain.freeyourgadget.gadgetbridge.devices.TimeSampleProvider
 import nodomain.freeyourgadget.gadgetbridge.entities.AbstractActivitySample
 import nodomain.freeyourgadget.gadgetbridge.entities.DaoSession
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice
+import nodomain.freeyourgadget.gadgetbridge.service.devices.oneplus.OnePlusMediaApps
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oneplus.OnePlusPhotoFace
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oneplus.OnePlusWatchface
 import nodomain.freeyourgadget.gadgetbridge.service.devices.oneplus.OnePlusWatchfaceCatalog
@@ -158,6 +159,22 @@ class OnePlusWatchCoordinator : AbstractBLClassicDeviceCoordinator() {
             )
         }
         screen(
+            key = "oneplus_media",
+            title = R.string.oneplus_media_title,
+            icon = R.drawable.ic_music_note,
+        ) {
+            multiSelect(
+                key = PREF_MEDIA_APPS,
+                title = R.string.oneplus_media_apps_title,
+                summary = R.string.oneplus_media_apps_summary,
+                icon = R.drawable.ic_music_note,
+                entriesProvider = { prefs ->
+                    OnePlusMediaApps.choices(GBApplication.getContext(), prefs.getStringSet(PREF_MEDIA_APPS, emptySet()))
+                },
+                connectedOnly = false,
+            )
+        }
+        screen(
             key = "oneplus_watchfaces",
             title = R.string.oneplus_wf_settings_title,
             icon = R.drawable.ic_watch,
@@ -211,6 +228,8 @@ class OnePlusWatchCoordinator : AbstractBLClassicDeviceCoordinator() {
     companion object {
         /** Heart-rate monitoring mode: how the watch measures and how often Gadgetbridge pulls the history. */
         const val PREF_HR_MONITORING = "oneplus_hr_monitoring"
+        /** Package names of the media apps the watch shows and controls; empty = Gadgetbridge's choice (last played). */
+        const val PREF_MEDIA_APPS = "oneplus_media_apps"
         /** Watch model and SKU from the watch-face service (13.1); they pick the edition's face catalog. */
         const val PREF_WF_MODEL = "oneplus_wf_model"
         const val PREF_WF_SKU = "oneplus_wf_sku"

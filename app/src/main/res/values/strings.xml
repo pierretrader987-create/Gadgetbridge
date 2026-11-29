@@ -6887,6 +6887,9 @@ The result is the average of all the measurements.</string>
     <string name="magic_touch_turn_on_first">Turn the massager on first</string>
     <!-- OnePlus Watch (2021) -->
     <string name="oneplus_hr_monitoring_title">Heart rate monitoring</string>
+    <string name="oneplus_media_title">Music control</string>
+    <string name="oneplus_media_apps_title">Media apps</string>
+    <string name="oneplus_media_apps_summary">The watch shows and controls only these apps. None chosen: whatever app played last</string>
     <string name="oneplus_wf_uploading">Installing watch face</string>
     <string name="oneplus_wf_upload_progress">Sending %1$s to the watch: %2$d%%</string>
     <string name="oneplus_wf_installing">Installing %s on the watch</string>
