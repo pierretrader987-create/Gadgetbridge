@@ -23,6 +23,7 @@ import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCharacteristic;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -60,6 +61,7 @@ import nodomain.freeyourgadget.gadgetbridge.devices.yawell.ring.YawellRingConsta
 import nodomain.freeyourgadget.gadgetbridge.devices.yawell.ring.YawellRingPacketHandler;
 import nodomain.freeyourgadget.gadgetbridge.entities.ColmiHeartRateSample;
 import nodomain.freeyourgadget.gadgetbridge.externalevents.opentracks.OpenTracksController;
+import nodomain.freeyourgadget.gadgetbridge.externalevents.sleepasandroid.SleepAsAndroidAction;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.model.ActivityUser;
 import nodomain.freeyourgadget.gadgetbridge.model.Alarm;
@@ -67,6 +69,7 @@ import nodomain.freeyourgadget.gadgetbridge.model.BatteryState;
 import nodomain.freeyourgadget.gadgetbridge.model.CallSpec;
 import nodomain.freeyourgadget.gadgetbridge.model.DistanceUnit;
 import nodomain.freeyourgadget.gadgetbridge.model.NotificationSpec;
+import nodomain.freeyourgadget.gadgetbridge.service.SleepAsAndroidSender;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.AbstractBTLESingleDeviceSupport;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.BLETypeConversions;
 import nodomain.freeyourgadget.gadgetbridge.service.btle.GattService;
@@ -108,6 +111,9 @@ public class YawellRingDeviceSupport extends AbstractBTLESingleDeviceSupport {
     private static final int LIVE_ACTIVITY_BUFFER_INTERVAL = 2000;
     private final YawellRingLiveActivityContext liveActivityContext = new YawellRingLiveActivityContext();
 
+    // Sleep as Android live tracking (heart rate only)
+    private SleepAsAndroidSender sleepAsAndroidSender = null;
+
     public YawellRingDeviceSupport() {
         super(LOG);
         addSupportedService(YawellRingConstants.CHARACTERISTIC_SERVICE_V1);
@@ -130,6 +136,10 @@ public class YawellRingDeviceSupport extends AbstractBTLESingleDeviceSupport {
     public void dispose() {
         synchronized (ConnectionMonitor) {
             backgroundTasksHandler.removeCallbacksAndMessages(null);
+
+            if (sleepAsAndroidSender != null) {
+                sleepAsAndroidSender.stopTracking();
+            }
 
             LOG.info("Stopping live activity timeout scheduler");
             if (liveActivityContext.getRealtimeStepsScheduler() != null) {
@@ -381,6 +391,10 @@ public class YawellRingDeviceSupport extends AbstractBTLESingleDeviceSupport {
                     break;
                 case YawellRingConstants.CMD_REALTIME_HEART_RATE:
                     YawellRingPacketHandler.realtimeHeartRate(getDevice(), getContext(), liveActivityContext, value);
+                    if (sleepAsAndroidSender != null) {
+                        // Feed Sleep as Android (ignored unless tracking is ongoing)
+                        sleepAsAndroidSender.onHrChanged(value[1] & 0xff, 0);
+                    }
 
                     // The realtime measurement has a timeout of 60 seconds.
                     // Send a "continue" command every 30 packets (= every 30 seconds)
@@ -941,6 +955,36 @@ public class YawellRingDeviceSupport extends AbstractBTLESingleDeviceSupport {
         byte[] measureHeartRatePacket = buildPacket(new byte[]{YawellRingConstants.CMD_MANUAL_HEART_RATE, 0x01});
         LOG.info("Measure HR request sent: {}", StringUtils.bytesToHex(measureHeartRatePacket));
         sendWrite("measureHRRequest", measureHeartRatePacket);
+    }
+
+    @Override
+    public void onSleepAsAndroidAction(String action, Bundle extras) {
+        if (sleepAsAndroidSender == null) {
+            sleepAsAndroidSender = new SleepAsAndroidSender(getDevice());
+        }
+        try {
+            sleepAsAndroidSender.validateAction(action);
+        } catch (UnsupportedOperationException e) {
+            return;
+        }
+        switch (action) {
+            case SleepAsAndroidAction.CHECK_CONNECTED:
+                sleepAsAndroidSender.confirmConnected();
+                break;
+            case SleepAsAndroidAction.START_TRACKING:
+                sleepAsAndroidSender.startTracking(extras);
+                if (sleepAsAndroidSender.isHeartRateRequested()) {
+                    onEnableRealtimeHeartRateMeasurement(true);
+                }
+                break;
+            case SleepAsAndroidAction.STOP_TRACKING:
+                onEnableRealtimeHeartRateMeasurement(false);
+                sleepAsAndroidSender.stopTracking();
+                break;
+            default:
+                LOG.info("Unsupported Sleep as Android action: {}", action);
+                break;
+        }
     }
 
     @Override
