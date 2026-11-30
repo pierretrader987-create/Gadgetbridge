@@ -32,6 +32,7 @@ import nodomain.freeyourgadget.gadgetbridge.devices.DeviceCoordinator
 import nodomain.freeyourgadget.gadgetbridge.devices.SleepSessionProvider
 import nodomain.freeyourgadget.gadgetbridge.devices.yawell.ring.samples.ColmiSleepSessionProvider
 import nodomain.freeyourgadget.gadgetbridge.devices.SampleProvider
+import nodomain.freeyourgadget.gadgetbridge.devices.SleepAsAndroidFeature
 import nodomain.freeyourgadget.gadgetbridge.devices.TimeSampleProvider
 import nodomain.freeyourgadget.gadgetbridge.devices.yawell.ring.samples.ColmiActivitySampleProvider
 import nodomain.freeyourgadget.gadgetbridge.entities.ColmiActivitySample
@@ -44,10 +45,20 @@ import nodomain.freeyourgadget.gadgetbridge.model.StressSample
 import nodomain.freeyourgadget.gadgetbridge.model.TemperatureSample
 import nodomain.freeyourgadget.gadgetbridge.service.DeviceSupport
 import nodomain.freeyourgadget.gadgetbridge.service.devices.yawell.ring.YawellRingDeviceSupport
+import java.util.EnumSet
 
 abstract class AbstractYawellRingCoordinator : AbstractBLEDeviceCoordinator() {
     override fun getManufacturer(): String? {
         return "Colmi"
+    }
+
+    // Sleep as Android: heart rate only (no live accelerometer, to spare the ring's battery)
+    override fun supportsSleepAsAndroid(device: GBDevice): Boolean {
+        return true
+    }
+
+    override fun getSleepAsAndroidFeatures(device: GBDevice): MutableSet<SleepAsAndroidFeature> {
+        return EnumSet.of(SleepAsAndroidFeature.HEART_RATE)
     }
 
     override fun createDeviceSupport(device: GBDevice): DeviceSupport {
