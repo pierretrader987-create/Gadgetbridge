@@ -50,6 +50,11 @@ public class YawellRingConstants {
     public static final byte CMD_PUSH_MESSAGE = 0x72;
     public static final byte CMD_NOTIFICATION = 0x73;
     public static final byte CMD_BIG_DATA_V2 = (byte) 0xbc;
+    // Raw sensor stream (ring movement for Sleep as Android) - ColmiAccel v1
+    public static final byte CMD_RAW_SENSOR = (byte) 0xa1;
+    public static final byte RAW_SENSOR_ENABLE = 0x04;
+    public static final byte RAW_SENSOR_DISABLE = 0x02;
+    public static final byte RAW_SENSOR_SUBTYPE_ACCEL = 0x03;
     public static final byte CMD_FACTORY_RESET = (byte) 0xff;
 
     public static final byte PREF_READ = 0x01;

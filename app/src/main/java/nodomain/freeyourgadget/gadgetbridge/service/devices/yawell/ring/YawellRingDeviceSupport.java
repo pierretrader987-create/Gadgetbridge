@@ -111,8 +111,30 @@ public class YawellRingDeviceSupport extends AbstractBTLESingleDeviceSupport {
     private static final int LIVE_ACTIVITY_BUFFER_INTERVAL = 2000;
     private final YawellRingLiveActivityContext liveActivityContext = new YawellRingLiveActivityContext();
 
-    // Sleep as Android live tracking (heart rate only)
+    // Sleep as Android live tracking (heart rate + ring movement) - ColmiAccel v1
     private SleepAsAndroidSender sleepAsAndroidSender = null;
+
+    // Ring movement for Sleep as Android, from the ring's raw sensor stream.
+    private static final float GRAVITY_MS2 = 9.80665f;
+    // Change between two samples (in g) above which the ring counts as moving. Below it, a clean
+    // 1 g "still" value is sent instead of the sensor noise.
+    private static final float MOTION_THRESHOLD_G = 0.03f;
+    // Raw units per g if the automatic calibration gives an implausible value (12 bit, +-4 g)
+    private static final float DEFAULT_RAW_PER_G = 512f;
+    private static final int CALIBRATION_SAMPLES = 51;
+    private static final long RAW_ENABLE_DELAY_MS = 3000;
+    private static final long RAW_WATCHDOG_MS = 20000;
+    private boolean rawSensorActive = false;
+    private long rawEnabledAtMs = 0;
+    private long lastRawPacketMs = 0;
+    private float rawPerG = 0f;
+    private final float[] calibrationBuffer = new float[CALIBRATION_SAMPLES];
+    private int calibrationCount = 0;
+    private int prevAccX, prevAccY, prevAccZ;
+    private boolean hasPrevAcc = false;
+    private long lastAcceptCheckMs = 0;
+    private boolean acceptCached = false;
+    private final Runnable enableRawSensorRunnable = () -> onEnableRawSensor(true);
 
     public YawellRingDeviceSupport() {
         super(LOG);
@@ -137,6 +159,7 @@ public class YawellRingDeviceSupport extends AbstractBTLESingleDeviceSupport {
         synchronized (ConnectionMonitor) {
             backgroundTasksHandler.removeCallbacksAndMessages(null);
 
+            rawSensorActive = false;
             if (sleepAsAndroidSender != null) {
                 sleepAsAndroidSender.stopTracking();
             }
@@ -195,6 +218,10 @@ public class YawellRingDeviceSupport extends AbstractBTLESingleDeviceSupport {
         builder.notify(YawellRingConstants.CHARACTERISTIC_NOTIFY_V1, true);
         builder.notify(YawellRingConstants.CHARACTERISTIC_NOTIFY_V2, true);
 
+        // A new connection starts with the raw sensor stream off
+        rawSensorActive = false;
+        resetRawMotionState();
+
         // Delay initialization with 2 seconds to give the ring time to settle
         backgroundTasksHandler.removeCallbacksAndMessages(null);
         syncInProgress = false;
@@ -217,6 +244,12 @@ public class YawellRingDeviceSupport extends AbstractBTLESingleDeviceSupport {
     @Override
     public boolean onCharacteristicChanged(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, byte[] value) {
         if (super.onCharacteristicChanged(gatt, characteristic, value)) {
+            return true;
+        }
+
+        // Raw sensor packets (ring movement) arrive many times a second: handle them first, without logging
+        if (value.length >= 8 && value[0] == YawellRingConstants.CMD_RAW_SENSOR) {
+            handleRawSensorPacket(value);
             return true;
         }
 
@@ -395,6 +428,7 @@ public class YawellRingDeviceSupport extends AbstractBTLESingleDeviceSupport {
                         // Feed Sleep as Android (ignored unless tracking is ongoing)
                         sleepAsAndroidSender.onHrChanged(value[1] & 0xff, 0);
                     }
+                    checkRawSensorWatchdog();
 
                     // The realtime measurement has a timeout of 60 seconds.
                     // Send a "continue" command every 30 packets (= every 30 seconds)
@@ -957,6 +991,98 @@ public class YawellRingDeviceSupport extends AbstractBTLESingleDeviceSupport {
         sendWrite("measureHRRequest", measureHeartRatePacket);
     }
 
+    private void resetRawMotionState() {
+        rawPerG = 0f;
+        calibrationCount = 0;
+        hasPrevAcc = false;
+        acceptCached = false;
+        lastAcceptCheckMs = 0;
+    }
+
+    private void onEnableRawSensor(boolean enable) {
+        if (enable == rawSensorActive) return;
+        rawSensorActive = enable;
+        resetRawMotionState();
+        final long now = System.currentTimeMillis();
+        rawEnabledAtMs = now;
+        lastRawPacketMs = now;
+        byte[] packet = buildPacket(new byte[]{
+                YawellRingConstants.CMD_RAW_SENSOR,
+                enable ? YawellRingConstants.RAW_SENSOR_ENABLE : YawellRingConstants.RAW_SENSOR_DISABLE});
+        LOG.info("Raw sensor stream {}: {}", enable ? "enable" : "disable", StringUtils.bytesToHex(packet));
+        sendWrite(enable ? "enableRawSensor" : "disableRawSensor", packet);
+    }
+
+    // Called about once a second while tracking: restart the movement stream if the ring went silent
+    private void checkRawSensorWatchdog() {
+        if (!rawSensorActive) return;
+        final long now = System.currentTimeMillis();
+        if (now - lastRawPacketMs > RAW_WATCHDOG_MS && now - rawEnabledAtMs > RAW_WATCHDOG_MS) {
+            LOG.warn("No raw sensor packet for {} ms, enabling the stream again", now - lastRawPacketMs);
+            rawEnabledAtMs = now;
+            byte[] packet = buildPacket(new byte[]{
+                    YawellRingConstants.CMD_RAW_SENSOR, YawellRingConstants.RAW_SENSOR_ENABLE});
+            sendWrite("enableRawSensor", packet);
+        }
+    }
+
+    // 12 bit two's complement value from a high byte and the low nibble of the next byte
+    private static int decodeRaw12(byte high, byte low) {
+        int v = ((high & 0xff) << 4) | (low & 0x0f);
+        if (v >= 2048) v -= 4096;
+        return v;
+    }
+
+    private void handleRawSensorPacket(byte[] value) {
+        if (value[1] != YawellRingConstants.RAW_SENSOR_SUBTYPE_ACCEL) return; // PPG / SpO2 sub-packets are ignored
+        final long now = System.currentTimeMillis();
+        lastRawPacketMs = now;
+        if (now - lastAcceptCheckMs > 1000) {
+            acceptCached = sleepAsAndroidSender != null && sleepAsAndroidSender.acceptsAccelSamples();
+            lastAcceptCheckMs = now;
+        }
+        if (!acceptCached) return;
+
+        final int x = decodeRaw12(value[6], value[7]);
+        final int y = decodeRaw12(value[2], value[3]);
+        final int z = decodeRaw12(value[4], value[5]);
+
+        // Calibration: the ring is still when tracking starts, so the median length of the
+        // acceleration vector is 1 g in raw units.
+        if (rawPerG == 0f) {
+            calibrationBuffer[calibrationCount++] = (float) Math.sqrt((double) x * x + (double) y * y + (double) z * z);
+            if (calibrationCount >= CALIBRATION_SAMPLES) {
+                float[] sorted = calibrationBuffer.clone();
+                java.util.Arrays.sort(sorted);
+                float median = sorted[sorted.length / 2];
+                rawPerG = (median >= 200f && median <= 1500f) ? median : DEFAULT_RAW_PER_G;
+                LOG.info("Ring movement calibration: median {} raw units, 1 g = {}", median, rawPerG);
+            }
+            prevAccX = x;
+            prevAccY = y;
+            prevAccZ = z;
+            hasPrevAcc = true;
+            return;
+        }
+
+        final float dx = x - prevAccX;
+        final float dy = y - prevAccY;
+        final float dz = z - prevAccZ;
+        prevAccX = x;
+        prevAccY = y;
+        prevAccZ = z;
+        final float changeG = (float) Math.sqrt(dx * dx + dy * dy + dz * dz) / rawPerG;
+
+        if (changeG > MOTION_THRESHOLD_G) {
+            // The ring moves: send the real acceleration (m/s2, gravity included)
+            final float k = GRAVITY_MS2 / rawPerG;
+            sleepAsAndroidSender.onAccelChanged(x * k, y * k, z * k);
+        } else {
+            // The ring is still: send a clean 1 g instead of the sensor noise
+            sleepAsAndroidSender.onAccelChanged(0f, 0f, GRAVITY_MS2);
+        }
+    }
+
     @Override
     public void onSleepAsAndroidAction(String action, Bundle extras) {
         if (sleepAsAndroidSender == null) {
@@ -976,8 +1102,15 @@ public class YawellRingDeviceSupport extends AbstractBTLESingleDeviceSupport {
                 if (sleepAsAndroidSender.isHeartRateRequested()) {
                     onEnableRealtimeHeartRateMeasurement(true);
                 }
+                if (sleepAsAndroidSender.acceptsAccelSamples()) {
+                    // Start the movement stream a little after the heart rate stream
+                    backgroundTasksHandler.removeCallbacks(enableRawSensorRunnable);
+                    backgroundTasksHandler.postDelayed(enableRawSensorRunnable, RAW_ENABLE_DELAY_MS);
+                }
                 break;
             case SleepAsAndroidAction.STOP_TRACKING:
+                backgroundTasksHandler.removeCallbacks(enableRawSensorRunnable);
+                onEnableRawSensor(false);
                 onEnableRealtimeHeartRateMeasurement(false);
                 sleepAsAndroidSender.stopTracking();
                 break;

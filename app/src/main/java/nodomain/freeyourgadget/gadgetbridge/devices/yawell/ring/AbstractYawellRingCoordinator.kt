@@ -52,13 +52,13 @@ abstract class AbstractYawellRingCoordinator : AbstractBLEDeviceCoordinator() {
         return "Colmi"
     }
 
-    // Sleep as Android: heart rate only (no live accelerometer, to spare the ring's battery)
+    // Sleep as Android: heart rate + ring movement (raw sensor stream, ColmiAccel v1)
     override fun supportsSleepAsAndroid(device: GBDevice): Boolean {
         return true
     }
 
     override fun getSleepAsAndroidFeatures(device: GBDevice): MutableSet<SleepAsAndroidFeature> {
-        return EnumSet.of(SleepAsAndroidFeature.HEART_RATE)
+        return EnumSet.of(SleepAsAndroidFeature.HEART_RATE, SleepAsAndroidFeature.ACCELEROMETER)
     }
 
     override fun createDeviceSupport(device: GBDevice): DeviceSupport {
