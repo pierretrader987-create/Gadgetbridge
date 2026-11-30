@@ -166,7 +166,7 @@ android {
 
         create("nopebble") {
             initWith(getByName("release"))
-            applicationIdSuffix = ".nightly_nopebble"
+            applicationIdSuffix = ".nightly_nopebble_accel"
             signingConfig = nightlySigning
         }
     }
