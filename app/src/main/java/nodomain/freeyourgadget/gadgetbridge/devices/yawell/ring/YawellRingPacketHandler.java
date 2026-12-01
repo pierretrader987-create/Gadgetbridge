@@ -447,7 +447,7 @@ public final class YawellRingPacketHandler {
                 // Parse sleep session
                 int daysAgo = value[index];
                 index++;
-                int dayBytes = value[index];
+                int dayBytes = value[index] & 0xff;
                 index++;
                 // sleepStart is received as "minutes after midnight"
                 int sleepStart = BLETypeConversions.toUint16(value[index], value[index + 1]);
@@ -486,10 +486,10 @@ public final class YawellRingPacketHandler {
                 final List<ColmiSleepStageSample> stageSamples = new ArrayList<>();
                 Calendar sleepStage = (Calendar) sessionStart.clone();
                 for (int j = 4; j < dayBytes; j += 2) {
-                    int sleepMinutes = value[index + 1];
+                    int sleepMinutes = value[index + 1] & 0xff;
                     final ColmiSleepStageSample sample = new ColmiSleepStageSample();
                     sample.setTimestamp(sleepStage.getTimeInMillis());
-                    sample.setDuration(value[index + 1]);
+                    sample.setDuration(value[index + 1] & 0xff);
                     sample.setStage(value[index]);
                     if (sleepMinutes > 0) {
                         LOG.info("Sleep stage type={} starts at {} and lasts for {} minutes", value[index], formatIso8601(sleepStage.getTime()), sleepMinutes);
