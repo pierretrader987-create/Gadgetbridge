@@ -307,8 +307,11 @@ public final class YawellRingPacketHandler {
             sampleCal.set(Calendar.YEAR, 2000 + Integer.valueOf(String.format("%02x", value[1])));
             sampleCal.set(Calendar.MONTH, Integer.valueOf(String.format("%02x", value[2])) - 1);
             sampleCal.set(Calendar.DAY_OF_MONTH, Integer.valueOf(String.format("%02x", value[3])));
-            sampleCal.set(Calendar.HOUR_OF_DAY, value[4] / 4);  // And the hour is transmitted as nth quarter of the day...
-            sampleCal.set(Calendar.MINUTE, 0);
+            // ColmiAccel v5: the ring sends one sample per quarter hour. Keep the quarter (minute 0/15/30/45):
+            // forcing minute 0 made the 4 samples of an hour overwrite each other (only the last one was kept).
+            final int quarterOfDay = value[4] & 0xff;
+            sampleCal.set(Calendar.HOUR_OF_DAY, quarterOfDay / 4);
+            sampleCal.set(Calendar.MINUTE, (quarterOfDay % 4) * 15);
             sampleCal.set(Calendar.SECOND, 0);
             sampleCal.set(Calendar.MILLISECOND, 0);
             int calories = BLETypeConversions.toUint16(value[7], value[8]);
