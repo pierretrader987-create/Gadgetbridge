@@ -850,6 +850,10 @@
             android:parentActivityName=".activities.debug.DebugActivityV2"
             android:windowSoftInputMode="stateHidden" />
         <activity
+            android:name=".activities.RingLiveActivity"
+            android:label="Mouvement en direct"
+            android:parentActivityName=".activities.ControlCenterv2" />
+        <activity
             android:name=".activities.AboutActivity"
             android:label="@string/about_activity_title"
             android:parentActivityName=".activities.ControlCenterv2"

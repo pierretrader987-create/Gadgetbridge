@@ -58,6 +58,7 @@ import nodomain.freeyourgadget.gadgetbridge.deviceevents.GBDeviceEventVersionInf
 import nodomain.freeyourgadget.gadgetbridge.devices.ColmiHeartRateSampleProvider;
 import nodomain.freeyourgadget.gadgetbridge.devices.yawell.ring.YawellRingLiveActivityContext;
 import nodomain.freeyourgadget.gadgetbridge.devices.yawell.ring.YawellRingConstants;
+import nodomain.freeyourgadget.gadgetbridge.devices.yawell.ring.YawellRingLiveAccel;
 import nodomain.freeyourgadget.gadgetbridge.devices.yawell.ring.YawellRingPacketHandler;
 import nodomain.freeyourgadget.gadgetbridge.entities.ColmiHeartRateSample;
 import nodomain.freeyourgadget.gadgetbridge.externalevents.opentracks.OpenTracksController;
@@ -136,8 +137,18 @@ public class YawellRingDeviceSupport extends AbstractBTLESingleDeviceSupport {
     private boolean acceptCached = false;
     private final Runnable enableRawSensorRunnable = () -> onEnableRawSensor(true);
 
+    // ColmiAccel v6: the live X/Y/Z screen turns the raw stream on and off
+    private final YawellRingLiveAccel.Controller liveController = on -> backgroundTasksHandler.post(() -> {
+        if (on) {
+            onEnableRawSensor(true);
+        } else if (sleepAsAndroidSender == null || !sleepAsAndroidSender.acceptsAccelSamples()) {
+            onEnableRawSensor(false);
+        }
+    });
+
     public YawellRingDeviceSupport() {
         super(LOG);
+        YawellRingLiveAccel.setController(liveController);
         addSupportedService(YawellRingConstants.CHARACTERISTIC_SERVICE_V1);
         addSupportedService(YawellRingConstants.CHARACTERISTIC_SERVICE_V2);
         addSupportedService(GattService.SERVICE_DEVICE_INFORMATION.uuid);
@@ -160,6 +171,7 @@ public class YawellRingDeviceSupport extends AbstractBTLESingleDeviceSupport {
             backgroundTasksHandler.removeCallbacksAndMessages(null);
 
             rawSensorActive = false;
+            YawellRingLiveAccel.clearController(liveController);
             if (sleepAsAndroidSender != null) {
                 sleepAsAndroidSender.stopTracking();
             }
@@ -1037,15 +1049,18 @@ public class YawellRingDeviceSupport extends AbstractBTLESingleDeviceSupport {
         if (value[1] != YawellRingConstants.RAW_SENSOR_SUBTYPE_ACCEL) return; // PPG / SpO2 sub-packets are ignored
         final long now = System.currentTimeMillis();
         lastRawPacketMs = now;
+        final int x = decodeRaw12(value[6], value[7]);
+        final int y = decodeRaw12(value[2], value[3]);
+        final int z = decodeRaw12(value[4], value[5]);
+        // ColmiAccel v6: live X/Y/Z screen
+        final YawellRingLiveAccel.Listener liveListener = YawellRingLiveAccel.getListener();
+        if (liveListener != null) liveListener.onSample(x, y, z);
+
         if (now - lastAcceptCheckMs > 1000) {
             acceptCached = sleepAsAndroidSender != null && sleepAsAndroidSender.acceptsAccelSamples();
             lastAcceptCheckMs = now;
         }
         if (!acceptCached) return;
-
-        final int x = decodeRaw12(value[6], value[7]);
-        final int y = decodeRaw12(value[2], value[3]);
-        final int z = decodeRaw12(value[4], value[5]);
 
         // Calibration: the ring is still when tracking starts, so the median length of the
         // acceleration vector is 1 g in raw units.

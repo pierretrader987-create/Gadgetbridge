@@ -17,6 +17,8 @@
 package nodomain.freeyourgadget.gadgetbridge.devices.yawell.ring
 
 import nodomain.freeyourgadget.gadgetbridge.R
+import nodomain.freeyourgadget.gadgetbridge.activities.RingLiveActivity
+import android.content.Intent
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpecificSettingsScreen
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.dsl.DeviceSettingsSpec
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.dsl.components.heartrateMeasurementInterval
@@ -28,7 +30,9 @@ import nodomain.freeyourgadget.gadgetbridge.devices.ColmiSpo2SampleProvider
 import nodomain.freeyourgadget.gadgetbridge.devices.ColmiStressSampleProvider
 import nodomain.freeyourgadget.gadgetbridge.devices.ColmiTemperatureSampleProvider
 import nodomain.freeyourgadget.gadgetbridge.devices.ComputedHrvSummarySampleProvider
+import nodomain.freeyourgadget.gadgetbridge.devices.DeviceCardAction
 import nodomain.freeyourgadget.gadgetbridge.devices.DeviceCoordinator
+import nodomain.freeyourgadget.gadgetbridge.devices.deviceCardAction
 import nodomain.freeyourgadget.gadgetbridge.devices.SleepSessionProvider
 import nodomain.freeyourgadget.gadgetbridge.devices.yawell.ring.samples.ColmiSleepSessionProvider
 import nodomain.freeyourgadget.gadgetbridge.devices.SampleProvider
@@ -51,6 +55,19 @@ abstract class AbstractYawellRingCoordinator : AbstractBLEDeviceCoordinator() {
     override fun getManufacturer(): String? {
         return "Colmi"
     }
+
+    // ColmiAccel v6: live X/Y/Z movement screen
+    override fun getCustomActions(): List<DeviceCardAction> = listOf(
+        deviceCardAction {
+            id = "colmi_live_accel"
+            icon = { R.drawable.ic_play }
+            description = { _, _ -> "Mouvement en direct X Y Z" }
+            label = { _, _ -> "Mouvement 3D" }
+            onClick = { _, context ->
+                context.startActivity(Intent(context, RingLiveActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+    )
 
     // Sleep as Android: heart rate + ring movement (raw sensor stream, ColmiAccel v1)
     override fun supportsSleepAsAndroid(device: GBDevice): Boolean {
