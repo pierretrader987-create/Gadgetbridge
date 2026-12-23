@@ -5262,4 +5262,11 @@
     <string name="withings_scanwatch_pref_auto_brightness_summary">Ajuster automatiquement la luminosité de l\'écran</string>
     <string name="withings_scanwatch_pref_brightness_level_title">Niveau de luminosité</string>
     <string name="withings_scanwatch_pref_brightness_level_summary">Niveau de luminosité manuel (0-100)</string>
+    <string name="rem_summary_title">REM, toutes les nuits</string>
+    <string name="rem_summary_nights">Nombre de nuits : %1$s (toucher pour changer)</string>
+    <string name="rem_summary_used">%1$d utilisées, %2$d sans REM exclues</string>
+    <string name="rem_summary_all">toutes</string>
+    <string name="rem_summary_input">Nombre de nuits (0 = toutes)</string>
+    <string name="rem_summary_peaks">Créneaux les plus fréquents</string>
+    <string name="rem_summary_empty">Aucune nuit avec REM pour le moment</string>
 </resources>

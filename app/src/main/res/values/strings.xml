@@ -6919,4 +6919,11 @@ The result is the average of all the measurements.</string>
     <string name="magic_touch_head_init_title">Massage head init</string>
     <string name="magic_touch_unplug_charger">Unplug the charger to control the massager</string>
     <string name="magic_touch_turn_on_first">Turn the massager on first</string>
+    <string name="rem_summary_title">REM, all nights</string>
+    <string name="rem_summary_nights">Nights: %1$s (tap to change)</string>
+    <string name="rem_summary_used">%1$d used, %2$d without REM excluded</string>
+    <string name="rem_summary_all">all</string>
+    <string name="rem_summary_input">Number of nights (0 = all)</string>
+    <string name="rem_summary_peaks">Most frequent</string>
+    <string name="rem_summary_empty">No night with REM yet</string>
 </resources>

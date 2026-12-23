@@ -26,11 +26,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.text.InputType;
 import android.text.method.ScrollingMovementMethod;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
@@ -38,6 +40,7 @@ import androidx.core.content.ContextCompat;
 import com.github.mikephil.charting.charts.Chart;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import org.apache.commons.lang3.tuple.Triple;
 import org.slf4j.Logger;
@@ -49,6 +52,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
 
 import kotlin.jvm.functions.Function1;
@@ -58,6 +62,7 @@ import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.activities.HeartRateUtils;
 import nodomain.freeyourgadget.gadgetbridge.model.SleepSession;
 import nodomain.freeyourgadget.gadgetbridge.activities.charts.mpchart.ChartLegendView;
+import nodomain.freeyourgadget.gadgetbridge.activities.charts.sleep.RemSummary;
 import nodomain.freeyourgadget.gadgetbridge.activities.charts.sleep.SleepStagesChartData;
 import nodomain.freeyourgadget.gadgetbridge.activities.charts.spec.ChartPoint;
 import nodomain.freeyourgadget.gadgetbridge.activities.charts.spec.ChartSeries;
@@ -91,6 +96,10 @@ public class SleepDailyFragment extends SleepFragment<SleepDailyFragment.MyChart
     private static final String PREF_DAY_CHART = "chart_sleep_day_chart";
     private static final String DAY_CHART_HYPNOGRAM = "hypnogram";
     private static final String DAY_CHART_LEGACY = "legacy";
+
+    private static final String PREF_REM_NIGHTS = "rem_summary_nights";
+    private static final int DEFAULT_REM_NIGHTS = 30;
+    private static final int REM_HISTORY_SECONDS = 2 * 365 * 24 * 60 * 60;
 
     private FragmentSleepchartBinding binding;
 
@@ -145,6 +154,8 @@ public class SleepDailyFragment extends SleepFragment<SleepDailyFragment.MyChart
         final DeviceChartsProvider chartsProvider = device.getDeviceCoordinator().getChartsProvider();
         final Map<String, ActivitySummarySimpleEntry> customStats = chartsProvider.getDailySleepStats(requireContext(), db, device, getTSStart(), getTSEnd());
 
+        final RemSummary.Result remSummary = buildRemSummary(db, device, range[1]);
+
         return new MyChartsData(
                 mySleepChartsData,
                 stageSamples,
@@ -156,8 +167,80 @@ public class SleepDailyFragment extends SleepFragment<SleepDailyFragment.MyChart
                 intensityData.getMiddle(),
                 intensityData.getRight(),
                 overlay,
-                customStats
+                customStats,
+                remSummary
         );
+    }
+
+    private int remNights() {
+        return GBApplication.getPrefs().getPreferences().getInt(PREF_REM_NIGHTS, DEFAULT_REM_NIGHTS);
+    }
+
+    /** REM accumulated over the nights up to the displayed day. */
+    private RemSummary.Result buildRemSummary(final DBHandler db, final GBDevice device, final int tsTo) {
+        if (!supportsRemSleep(device)) {
+            return null;
+        }
+        final List<SleepSession> history = device.getDeviceCoordinator()
+                .getSleepSessionProvider(device, db.getDaoSession())
+                .getSleepSessionsEndingIn(tsTo - REM_HISTORY_SECONDS, tsTo);
+        return RemSummary.INSTANCE.compute(history, remNights(), TimeZone.getDefault());
+    }
+
+    private void updateRemSummary(final RemSummary.Result summary) {
+        if (summary == null) {
+            binding.remSummaryContainer.setVisibility(View.GONE);
+            return;
+        }
+        binding.remSummaryContainer.setVisibility(View.VISIBLE);
+
+        final int wanted = remNights();
+        final String header = getString(R.string.rem_summary_nights,
+                wanted > 0 ? String.valueOf(wanted) : getString(R.string.rem_summary_all));
+        binding.remSummaryNights.setText(header + "\n"
+                + getString(R.string.rem_summary_used, summary.getNights(), summary.getExcluded()));
+        binding.remSummaryChart.setResult(summary);
+
+        if (summary.getNights() == 0) {
+            binding.remSummaryPeaks.setText(R.string.rem_summary_empty);
+            return;
+        }
+        final StringBuilder text = new StringBuilder(getString(R.string.rem_summary_peaks));
+        for (final RemSummary.Peak peak : RemSummary.INSTANCE.peaks(summary.getCounts(), 3)) {
+            text.append('\n')
+                    .append(RemSummary.INSTANCE.slotTime(peak.getFirst()))
+                    .append(" - ")
+                    .append(RemSummary.INSTANCE.slotTime(peak.getLast() + 1))
+                    .append("  :  ")
+                    .append(Math.round(peak.getCount() * 100f / summary.getNights()))
+                    .append(" % (")
+                    .append(peak.getCount())
+                    .append('/')
+                    .append(summary.getNights())
+                    .append(')');
+        }
+        binding.remSummaryPeaks.setText(text);
+    }
+
+    private void askRemNights() {
+        final EditText input = new EditText(requireContext());
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setText(String.valueOf(remNights()));
+        input.setSelectAllOnFocus(true);
+        new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.rem_summary_input)
+                .setView(input)
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                    try {
+                        final int nights = Integer.parseInt(input.getText().toString().trim());
+                        GBApplication.getPrefs().getPreferences().edit().putInt(PREF_REM_NIGHTS, nights).apply();
+                        refresh();
+                    } catch (final NumberFormatException e) {
+                        LOG.warn("Invalid number of nights", e);
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     private float calculateSpo2Average(final DBHandler db,
@@ -375,6 +458,7 @@ public class SleepDailyFragment extends SleepFragment<SleepDailyFragment.MyChart
         binding.sleepchartInfo.setMovementMethod(new ScrollingMovementMethod());
 
         updateStagesChart(mcd);
+        updateRemSummary(mcd.getRemSummary());
         int heartRateMin = mcd.getHeartRateAxisMin();
         int heartRateMax = mcd.getHeartRateAxisMax();
         int heartRateAvg = Math.round(mcd.getHeartRateAverage());
@@ -563,6 +647,8 @@ public class SleepDailyFragment extends SleepFragment<SleepDailyFragment.MyChart
 
         rootView.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> getChartsHost().enableSwipeRefresh(scrollY == 0));
 
+        binding.remSummaryNights.setOnClickListener(v -> askRemNights());
+
         ChipGroup chipGroup = binding.sleepChartOverlayGroup;
 
         chipGroup.setOnCheckedStateChangeListener((group, list) -> {
@@ -699,6 +785,8 @@ public class SleepDailyFragment extends SleepFragment<SleepDailyFragment.MyChart
 
         private final SleepStagesChartData.Overlay overlay;
 
+        private final RemSummary.Result remSummary;
+
         public MyChartsData(MySleepChartsData pieData,
                             StageSamples stageSamples,
                             float heartRateAverage,
@@ -709,7 +797,9 @@ public class SleepDailyFragment extends SleepFragment<SleepDailyFragment.MyChart
                             float intensityAxisMin,
                             float intensityAxisMax,
                             SleepStagesChartData.Overlay overlay,
-                            Map<String, ActivitySummarySimpleEntry> customStats) {
+                            Map<String, ActivitySummarySimpleEntry> customStats,
+                            RemSummary.Result remSummary) {
+            this.remSummary = remSummary;
             this.pieData = pieData;
             this.stageSamples = stageSamples;
             this.heartRateAverage = heartRateAverage;
@@ -725,6 +815,10 @@ public class SleepDailyFragment extends SleepFragment<SleepDailyFragment.MyChart
 
         public MySleepChartsData getPieData() {
             return pieData;
+        }
+
+        public RemSummary.Result getRemSummary() {
+            return remSummary;
         }
 
         public StageSamples getStageSamples() {
