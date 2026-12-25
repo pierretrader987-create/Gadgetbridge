@@ -39,7 +39,7 @@ import nodomain.freeyourgadget.gadgetbridge.model.SleepSession;
  * receive summary statistics from the device firmware.
  * <p>
  * The provider calculates:
- * - Weekly average (7-day rolling average of all HRV values)
+ * - Weekly average (mean of the overnight averages of the last 7 days, same data as the baseline)
  * - Last night average and 5-min high (based on actual sleep sessions detected from activity data)
  * - Baseline values using Garmin's method: mean ± standard deviation of 28 overnight averages
  * <p>
@@ -145,11 +145,6 @@ public class ComputedHrvSummarySampleProvider implements TimeSampleProvider<HrvS
             return null;
         }
 
-        // Calculate weekly average (past 7 days including today)
-        final Calendar weekStart = (Calendar) dayStart.clone();
-        weekStart.add(Calendar.DATE, -DAYS_FOR_WEEKLY_AVG + 1);
-        final int weeklyAvg = calculateAverageHrv(weekStart.getTimeInMillis(), dayEndTimestamp);
-
         // Calculate last night average using actual sleep sessions
         // Get activity samples for a 24-hour window that should contain the previous night's sleep
         // (from noon of previous day to noon of current day)
@@ -187,8 +182,18 @@ public class ComputedHrvSummarySampleProvider implements TimeSampleProvider<HrvS
             lastNight5MinHigh = calculate5MinHighHrv(sessionStart, sessionEnd);
         }
 
-        // Calculate baseline values (using past 28 overnight averages)
-        final BaselineValues baseline = calculateBaseline(dayEndTimestamp);
+        // Overnight averages of the past 28 days, most recent first
+        final List<Integer> overnightAverages = getOvernightAverages(dayEndTimestamp, DAYS_FOR_BASELINE);
+
+        // Weekly average over the nights only: comparing a day-and-night average against a
+        // night-only baseline would report "unbalanced" just because daytime values differ
+        final int weeklyAvg = (int) Math.round(getOvernightAverages(dayEndTimestamp, DAYS_FOR_WEEKLY_AVG)
+                .stream()
+                .mapToInt(Integer::intValue)
+                .average()
+                .orElse(0));
+
+        final BaselineValues baseline = calculateBaseline(overnightAverages);
 
         // Determine status based on weekly average and baseline
         final HrvSummarySample.Status status = determineStatus(weeklyAvg, baseline);
@@ -245,15 +250,12 @@ public class ComputedHrvSummarySampleProvider implements TimeSampleProvider<HrvS
         return maxAvg;
     }
 
-    private BaselineValues calculateBaseline(long timestampTo) {
-        // Calculate baseline using Garmin's approach:
-        // Get overnight HRV averages for the last 28 days, then calculate mean ± standard deviation
-
+    private List<Integer> getOvernightAverages(long timestampTo, int days) {
         final List<Integer> overnightAverages = new ArrayList<>();
         final Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(timestampTo);
 
-        // Fetch every sleep session across the whole 28-day span, then iterate day by day
+        // Fetch every sleep session across the whole span, then iterate day by day
         // (noon-to-noon windows), picking the last-starting session in each, most recent day first.
         final Calendar latestWindowEnd = (Calendar) cal.clone();
         latestWindowEnd.set(Calendar.HOUR_OF_DAY, 12);
@@ -262,7 +264,7 @@ public class ComputedHrvSummarySampleProvider implements TimeSampleProvider<HrvS
         latestWindowEnd.set(Calendar.MILLISECOND, 0);
 
         final Calendar earliestWindowStart = (Calendar) latestWindowEnd.clone();
-        earliestWindowStart.add(Calendar.DATE, -DAYS_FOR_BASELINE);
+        earliestWindowStart.add(Calendar.DATE, -days);
 
         final List<SleepSession> allSessions = device.getDeviceCoordinator()
             .getSleepSessionProvider(device, session)
@@ -271,9 +273,9 @@ public class ComputedHrvSummarySampleProvider implements TimeSampleProvider<HrvS
                 (int) (latestWindowEnd.getTimeInMillis() / 1000)
             );
 
-        // Collect overnight averages for the past 28 days
+        // Collect one overnight average per day
         final Calendar windowEnd = (Calendar) latestWindowEnd.clone();
-        for (int i = 0; i < DAYS_FOR_BASELINE; i++) {
+        for (int i = 0; i < days; i++) {
             final long windowEndMs = windowEnd.getTimeInMillis();
             final long windowStartMs = windowEndMs - 24L * 60 * 60 * 1000;
 
@@ -297,6 +299,12 @@ public class ComputedHrvSummarySampleProvider implements TimeSampleProvider<HrvS
             // Move to previous day
             windowEnd.add(Calendar.DATE, -1);
         }
+
+        return overnightAverages;
+    }
+
+    private BaselineValues calculateBaseline(final List<Integer> overnightAverages) {
+        // Calculate baseline using Garmin's approach: mean ± standard deviation
 
         // Require at least DAYS_FOR_WEEKLY_AVG of overnight data before calculating a baseline
         // This prevents unreliable status calculations in the first few days
